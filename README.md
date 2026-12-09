@@ -56,10 +56,11 @@ The module also adds a **pre-purchase** step: at checkout the customer can choos
 the package is sent to the chosen point (`delivery_type 4`).
 
 It uses MyParcel's official **[`@myparcel/delivery-options`](https://developer.myparcel.nl/documentation/60.delivery-options.html)
-v6** widget, loaded from a pinned jsDelivr CDN build and mounted into the **single-page checkout** via the module's own
-`Requirements` + the `updateOrderForm` controller hook — **no theme edits**, the same injection pattern as
-silvershop-suite/conversion-tracking. The widget's address lookups (delivery options + nearby pickup points) are **keyless**;
-only consignment creation uses your `SS_MYPARCEL_API_KEY`.
+v6** widget, loaded from a pinned jsDelivr CDN build and mounted into the **single-page checkout** (the `updateOrderForm`
+controller hook) and the **stepped checkout** (see [Stepped checkout](#stepped-checkout)) via the module's own
+`Requirements` — **no theme edits**, the same injection pattern as silvershop-suite/conversion-tracking. The widget's
+address lookups (delivery options + nearby pickup points) are **keyless**; only consignment creation uses your
+`SS_MYPARCEL_API_KEY`.
 
 **How it works**
 
@@ -93,6 +94,27 @@ Injector `calls:` entry (`addComponent`). Injector merges service definitions, s
 overrides the same config (e.g. `silvershop-suite/vat-compliance`). `CheckoutComponentConfig::create()` resolves through the
 Injector, so no silvershop/core edit is needed. A small upstream `updateComponents` extend hook in the core config would
 be cleaner still; it is flagged as a recommended future PR rather than bundled here.
+
+### Stepped checkout
+
+In core's stepped checkout the options appear on the **delivery step** of `silvershop/shipping` (`shippingmethod`),
+below the shipping methods. The delivery address is known by then, so the widget opens with it and the options are only
+shown for an NL/BE address. The choice is saved with the shipping method, through the same component as on one page.
+If the customer goes back and changes to an address outside NL/BE, the delivery step shows no options and an earlier
+choice is cleared.
+
+Without a delivery step the options go on the **delivery address step** instead, as on one page: the widget follows the
+address fields as they are filled in, and core saves the choice with the address (silvershop/core 6.4+). Choose the
+step, or none:
+
+```yaml
+SilverShop\ShippingMyParcel\Extension\MyParcelCheckoutExtension:
+  # 'auto' (default): 'shippingmethod' when the checkout has that step, else 'shippingaddress'. '' = none.
+  step: 'shippingaddress'
+```
+
+Without JavaScript the widget does not load and the order keeps plain home delivery. The options show for every shipping
+method on the delivery step; they are not tied to one method.
 
 ### Widget configuration
 
@@ -135,11 +157,11 @@ concept and produce the PDF only when printing) — a planned v2 change.
 - **v1** — labels (PostNL, carrier-extensible via config): a real carrier label + tracking from a placed order.
 - **v2 (this release)** — checkout delivery-options + **carrier pickup-point** selection: home-vs-pickup chosen with the
   official MyParcel widget, stored on the order, routed into the consignment. Flat pricing (no per-option surcharge),
-  NL/BE gate, graceful degrade.
+  NL/BE gate, graceful degrade. In the single-page and the stepped checkout.
 
 Planned (later): per-option surcharges (pickup fee / signature / delivery windows) as a shipping modifier, carrier
 delivery dates/time windows on the consignment, multi-carrier (DPD/bpost/DHL), opt-in auto-create on payment, bulk label
-creation, concept-first create (API-cancellable labels).
+creation, concept-first create (API-cancellable labels), delivery options tied to particular shipping methods.
 
 ## Credits
 

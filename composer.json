@@ -24,7 +24,7 @@
         "php": "^8.3",
         "silverstripe/framework": "^6.0",
         "silverstripe/siteconfig": "^6.0",
-        "silvershop/core": "^6",
+        "silvershop/core": "^6.4",
         "silvershop-suite/shipping-labels": "@dev",
         "myparcelnl/sdk": "^3.0"
     },
@@ -35,7 +35,7 @@
         "silverstripe/sqlite3": "^4"
     },
     "suggest": {
-        "silvershop/shipping": "Derives the parcel weight automatically from the order's products (createShippingPackage); otherwise a configurable fallback weight is used.",
+        "silvershop/shipping": "Derives the parcel weight automatically from the order's products (createShippingPackage); otherwise a configurable fallback weight is used. In the stepped checkout the delivery options sit on its delivery step.",
         "silvershop-suite/address-formats": "Supplies the discrete house number the delivery-options widget's pickup lookup needs (NL/BE); without it the number is parsed from the street.",
         "silvershop-suite/store-profile": "Central shop identity + sender address, shared with the shipping-labels packing slip."
     },

@@ -14,7 +14,9 @@ SilverShop\Model\Order:
   extensions:
     - SilverShop\ShippingMyParcel\Extension\MyParcelOrderExtension
 
-# Inject the delivery-options widget into the single-page checkout (Requirements + glue, no theme edits).
+# Inject the delivery-options widget into the single-page checkout (Requirements + glue, no theme edits), and put the
+# options on a step of the stepped checkout (the delivery step of silvershop/shipping, else the delivery address step;
+# see MyParcelCheckoutExtension.step).
 SilverShop\Page\CheckoutPageController:
   extensions:
     - SilverShop\ShippingMyParcel\Extension\MyParcelCheckoutExtension

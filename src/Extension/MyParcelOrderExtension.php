@@ -72,7 +72,9 @@ class MyParcelOrderExtension extends Extension
      * same form, so the destination is not yet known when the form first renders. The widget's JS gates itself on
      * the live address (NL/BE + postcode + house number); the server re-checks the country when persisting
      * ({@see applyMyParcelDeliveryOptions()}) and when fulfilling ({@see MyParcelProvider}). The render-time gate is
-     * therefore just: provider configured, and the cart is not pickup-only (shippability veto, when present).
+     * therefore just: provider configured, and the cart is not pickup-only (shippability veto, when present). On the
+     * stepped checkout's delivery step the address is already known, so that step also checks
+     * {@see shipsToMyParcelCountry()} before it shows the widget.
      */
     public function canOfferMyParcelDeliveryOptions(): bool
     {

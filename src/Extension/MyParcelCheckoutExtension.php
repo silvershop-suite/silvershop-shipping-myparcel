@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace SilverShop\ShippingMyParcel\Extension;
 
+use SilverShop\Cart\ShoppingCart;
+use SilverShop\Forms\CheckoutForm;
 use SilverShop\Model\Order;
+use SilverShop\Page\CheckoutPage;
 use SilverShop\ShippingMyParcel\Checkout\MyParcelDeliveryOptions;
 use SilverStripe\Core\Config\Configurable;
 use SilverStripe\Core\Extension;
@@ -13,18 +16,24 @@ use SilverStripe\i18n\i18n;
 use SilverStripe\View\Requirements;
 
 /**
- * Injects the MyParcel delivery-options widget into the single-page checkout, with no theme edits — the same
- * Requirements/`updateOrderForm` pattern silvershop-suite/conversion-tracking and the storefront use.
+ * Injects the MyParcel delivery-options widget into the single-page and the stepped checkout, with no theme edits —
+ * the same Requirements/`updateOrderForm` pattern silvershop-suite/conversion-tracking and the storefront use.
  *
- * Applied to {@link \SilverShop\Page\CheckoutPageController}; fires on its OrderForm()'s `updateOrderForm` hook. It
- * loads the official `@myparcel/delivery-options` v6 widget (pinned CDN) and a small inline glue script that: builds
- * the widget configuration from the order's shipping address, (re)dispatches `myparcel_update_delivery_options` as the
- * address fields change, and copies the `myparcel_updated_delivery_options` payload into the hidden field the
- * {@see MyParcelDeliveryOptions} checkout component persists.
+ * Applied to {@link \SilverShop\Page\CheckoutPageController}. It loads the official `@myparcel/delivery-options` v6
+ * widget (pinned CDN) and a small inline glue script that: builds the widget configuration from the order's shipping
+ * address, (re)dispatches `myparcel_update_delivery_options` as the address fields change, and copies the
+ * `myparcel_updated_delivery_options` payload into the hidden field the {@see MyParcelDeliveryOptions} checkout
+ * component persists.
  *
- * The mount div + hidden field themselves are contributed by the checkout component (so they post correctly); this
- * extension only adds the assets + glue. Everything is gated on the order's canOfferMyParcelDeliveryOptions() check
- * ({@see MyParcelOrderExtension}) and guarded so a failure never breaks checkout.
+ * - Single-page checkout: the component sits in core's one-page component config (see _config/shipping-myparcel.yml);
+ *   this extension adds the assets + glue on the OrderForm's `updateOrderForm` hook.
+ * - Stepped checkout: the options go on the step set in {@see $step}. On the delivery step of silvershop/shipping
+ *   (`updateShippingMethodForm` / `onSetShippingMethod`) the delivery address is already known, so they are only
+ *   offered for an NL/BE address and saved with the shipping method. On the delivery address step the component joins
+ *   the step form's config, so core validates and saves it with the address (core 6.4+), as on one page.
+ *
+ * Everything is gated on the order's canOfferMyParcelDeliveryOptions() check ({@see MyParcelOrderExtension}) and
+ * guarded so a failure never breaks checkout.
  *
  * @extends Extension<\SilverShop\Page\CheckoutPageController>
  */
@@ -63,6 +72,13 @@ class MyParcelCheckoutExtension extends Extension
     private static string $pickup_default_view = 'map';
 
     /**
+     * The stepped-checkout step that shows the delivery options: 'auto' (the delivery step of silvershop/shipping when
+     * the checkout has it, else the delivery address step), 'shippingmethod', 'shippingaddress', or '' for none. The
+     * widget needs the delivery address, so no earlier step is offered. The single-page checkout ignores this.
+     */
+    private static string $step = 'auto';
+
+    /**
      * Widget text overrides, merged over the translated defaults from {@see widgetStrings()} (key => text). The
      * widget shows its raw string key ("pickupTitle", "error3501") for any text it is not given, so every label and
      * every MyParcel error it can show has a translated default in lang/; only list keys here to change one.
@@ -93,14 +109,129 @@ class MyParcelCheckoutExtension extends Extension
         'error3728' => 'Delivery options are not available for this address.',
     ];
 
+    /**
+     * Single-page checkout: the component is already in the form (core's one-page config), so only add the widget.
+     */
     public function updateOrderForm(Form $form): void
     {
         try {
-            $order = $this->orderFrom($form);
-            if (!$order || !$order->hasMethod('canOfferMyParcelDeliveryOptions')) {
+            $this->includeWidget($this->orderFrom($form));
+        } catch (\Throwable $e) {
+            // A checkout nicety must never fatal the order form.
+        }
+    }
+
+    /**
+     * Stepped checkout, delivery address step (the fallback when the checkout has no delivery step): the component
+     * joins the step form's config, so core validates and saves it with the address. The address is entered in this
+     * same form, so the widget follows its fields, as on the single-page checkout.
+     */
+    public function updateShippingAddressForm(Form $form): void
+    {
+        if ($this->deliveryOptionsStep() !== 'shippingaddress' || !$form instanceof CheckoutForm) {
+            return;
+        }
+
+        try {
+            $config = $form->getConfig();
+            $order = $config->getOrder();
+            if ($config->getComponentByType(MyParcelDeliveryOptions::class) !== null || !$this->canOffer($order)) {
                 return;
             }
-            if (!$order->canOfferMyParcelDeliveryOptions()) {
+
+            $config->addComponent(MyParcelDeliveryOptions::create());
+            // The component as the config holds it (namespaced proxy), so its fields post under the names it reads.
+            $component = $config->getComponents()->last();
+            foreach ($component->getFormFields($order) as $field) {
+                $form->Fields()->push($field);
+            }
+
+            $this->includeWidget($order);
+        } catch (\Throwable $e) {
+            // A checkout nicety must never fatal the address step.
+        }
+    }
+
+    /**
+     * Stepped checkout, delivery step of silvershop/shipping (a plain form): add the widget mount + hidden field. The
+     * delivery address is known by now, so nothing is shown for an address outside NL/BE.
+     *
+     * Only appends fields: it does not replace the form's validator, so it composes with other modules on this form.
+     */
+    public function updateShippingMethodForm(Form $form): void
+    {
+        if ($this->deliveryOptionsStep() !== 'shippingmethod') {
+            return;
+        }
+
+        try {
+            $order = ShoppingCart::curr();
+            if (!$order instanceof Order || !$this->canOffer($order) || !$order->shipsToMyParcelCountry()) {
+                return;
+            }
+            if ($form->Fields()->dataFieldByName(MyParcelDeliveryOptions::FIELD_NAME) !== null) {
+                return;
+            }
+
+            foreach (MyParcelDeliveryOptions::create()->getFormFields($order) as $field) {
+                $form->Fields()->push($field);
+            }
+
+            $this->includeWidget($order);
+        } catch (\Throwable $e) {
+            // A checkout nicety must never fatal the delivery step.
+        }
+    }
+
+    /**
+     * Save the choice with the shipping method, through the same component the single-page checkout saves it with.
+     * A refused value stops the step: the form shows the error. Without a choice posted nothing changes.
+     *
+     * When the delivery address is outside NL/BE the step shows no options, so a choice made for an earlier address
+     * is cleared. The step writes the order after this hook.
+     *
+     * @param mixed $data form data (array)
+     * @param mixed $form the submitting form
+     */
+    public function onSetShippingMethod(Order $order, $data = null, $form = null): void
+    {
+        if ($this->deliveryOptionsStep() !== 'shippingmethod' || !is_array($data) || !$this->canOffer($order)) {
+            return;
+        }
+
+        if (!$order->shipsToMyParcelCountry()) {
+            if ((string) $order->MyParcelDeliveryOptions !== '') {
+                $order->applyMyParcelDeliveryOptions('');
+            }
+            return;
+        }
+
+        $component = MyParcelDeliveryOptions::create();
+        $component->validateData($order, $data);
+        $component->setData($order, $data);
+    }
+
+    /**
+     * The stepped-checkout step that shows the delivery options ({@see $step}, with 'auto' resolved), or ''.
+     */
+    protected function deliveryOptionsStep(): string
+    {
+        $step = (string) self::config()->get('step');
+        if ($step !== 'auto') {
+            return $step;
+        }
+        $steps = array_keys((array) CheckoutPage::config()->get('steps'));
+
+        return in_array('shippingmethod', $steps, true) ? 'shippingmethod' : 'shippingaddress';
+    }
+
+    /**
+     * Require the widget assets + the glue script for an order, when MyParcel can be offered for it.
+     */
+    protected function includeWidget(?Order $order): void
+    {
+        try {
+            if (!$order || !$this->canOffer($order)) {
                 return;
             }
 
@@ -115,8 +246,13 @@ class MyParcelCheckoutExtension extends Extension
 
             Requirements::customScript($this->glueScript($order), 'myparcel-delivery-options');
         } catch (\Throwable $e) {
-            // A checkout nicety must never fatal the order form.
+            // A checkout nicety must never fatal the checkout form.
         }
+    }
+
+    protected function canOffer(Order $order): bool
+    {
+        return $order->hasMethod('canOfferMyParcelDeliveryOptions') && $order->canOfferMyParcelDeliveryOptions();
     }
 
     /**
