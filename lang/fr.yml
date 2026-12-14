@@ -20,3 +20,6 @@ fr:
     Widget_error3501: 'Cette adresse est introuvable. Veuillez vérifier votre code postal et votre numéro.'
     Widget_error3505: 'Ce code postal n''est pas valide pour le pays choisi.'
     Widget_error3728: 'Aucune option de livraison n''est disponible pour cette adresse.'
+  SilverShop\ShippingMyParcel\Extension\ShippingMethodParcelServiceExtension:
+    IsParcelService: 'C''est un transporteur'
+    DeliveryOptionsNote: 'Le paiement n''affiche les options de livraison MyParcel (jour, heure, point de retrait) qu''avec un transporteur.'

@@ -20,3 +20,6 @@ it:
     Widget_error3501: 'Indirizzo non trovato. Controlla il CAP e il numero civico.'
     Widget_error3505: 'Questo CAP non è valido per il paese selezionato.'
     Widget_error3728: 'Per questo indirizzo non sono disponibili opzioni di consegna.'
+  SilverShop\ShippingMyParcel\Extension\ShippingMethodParcelServiceExtension:
+    IsParcelService: 'È un corriere'
+    DeliveryOptionsNote: 'Il checkout mostra le opzioni di consegna di MyParcel (giorno, orario, punto di ritiro) solo con un corriere.'

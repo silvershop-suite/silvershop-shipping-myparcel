@@ -31,6 +31,10 @@ use Throwable;
  * reuse of the address renderer. {@see MyParcelProvider::createLabel()} reads these fields when it builds the
  * consignment, routing the package to the chosen point.
  *
+ * With silvershop/shipping the options belong to the parcel-service methods only ({@see $parcel_methods_only}): a
+ * method marked "This is a parcel service". Store pickup and the shop's own delivery never get them, and a cart that
+ * moves to such a method loses a choice made before ({@see onBeforeWrite()}).
+ *
  * @property ?string $MyParcelDeliveryOptions
  * @property ?string $DeliveryType
  * @property ?string $DeliveryDate
@@ -66,6 +70,21 @@ class MyParcelOrderExtension extends Extension
     private static array $allowed_countries = ['NL', 'BE'];
 
     /**
+     * With silvershop/shipping: offer and keep the delivery options only for a shipping method marked "This is a
+     * parcel service" (the flag of silvershop-suite/shippability, or this module's own in the same column when
+     * shippability is not installed, see {@see ShippingMethodParcelServiceExtension}). false = with every method, as
+     * before 1.4. Without enabled shipping methods there is nothing to choose, so the options are always offered.
+     */
+    private static bool $parcel_methods_only = true;
+
+    /**
+     * The shipping-method field that marks a parcel service (shared with silvershop-suite/shippability).
+     */
+    public const PARCEL_FLAG = 'IsParcelService';
+
+    private const SHIPPING_METHOD_CLASS = 'SilverShop\\Shipping\\Model\\ShippingMethod';
+
+    /**
      * Whether the delivery-options widget can be offered for this order at checkout render time.
      *
      * Country is intentionally NOT checked here: on the single-page checkout the shipping address is entered in the
@@ -88,7 +107,119 @@ class MyParcelOrderExtension extends Extension
             return false;
         }
 
+        if (self::parcelMethodsApply()) {
+            // No parcel service to choose, so nothing to show the options with.
+            if (self::parcelMethodIds() === []) {
+                return false;
+            }
+            // shippability: something in the cart can't go by parcel service, so no parcel service is offered.
+            if ($order->hasMethod('CanGoByParcel') && !$order->CanGoByParcel()) {
+                return false;
+            }
+        }
+
         return true;
+    }
+
+    /**
+     * Whether the delivery options apply with the order's shipping method, or with the given one (a method chosen on
+     * the same form, not yet on the order). True while no method is chosen yet: the choice is checked again once one
+     * is, and dropped when that method is not a parcel service.
+     */
+    public function myParcelOptionsAllowed(?int $shippingMethodId = null): bool
+    {
+        if (!self::parcelMethodsApply()) {
+            return true;
+        }
+
+        $id = $shippingMethodId ?? (int) $this->getOwner()->getField('ShippingMethodID');
+        $method = $id > 0 ? DataObject::get_by_id(self::SHIPPING_METHOD_CLASS, $id) : null;
+
+        return $method === null || self::isParcelMethod($method);
+    }
+
+    /**
+     * Whether the delivery options are tied to parcel-service methods: {@see $parcel_methods_only} is on and the shop
+     * has enabled shipping methods (silvershop/shipping) to choose from.
+     */
+    public static function parcelMethodsApply(): bool
+    {
+        if (!Config::inst()->get(Order::class, 'parcel_methods_only') || !class_exists(self::SHIPPING_METHOD_CLASS)) {
+            return false;
+        }
+
+        return DataObject::get(self::SHIPPING_METHOD_CLASS)->filter('Enabled', true)->exists();
+    }
+
+    /**
+     * Whether a shipping method is a parcel service: its "This is a parcel service" tick box. Another module can change
+     * the answer with `updateIsMyParcelMethod(bool &$isParcelMethod)` on the shipping method.
+     */
+    public static function isParcelMethod(DataObject $method): bool
+    {
+        $isParcelMethod = $method->hasField(self::PARCEL_FLAG) && (bool) $method->getField(self::PARCEL_FLAG);
+        $method->extend('updateIsMyParcelMethod', $isParcelMethod);
+
+        return $isParcelMethod;
+    }
+
+    /**
+     * The IDs of the enabled shipping methods that are a parcel service.
+     *
+     * @return array<int, int>
+     */
+    public static function parcelMethodIds(): array
+    {
+        if (!class_exists(self::SHIPPING_METHOD_CLASS)) {
+            return [];
+        }
+
+        $ids = [];
+        foreach (DataObject::get(self::SHIPPING_METHOD_CLASS)->filter('Enabled', true)->sort('ID') as $method) {
+            if (self::isParcelMethod($method)) {
+                $ids[] = (int) $method->ID;
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
+     * Whether the order holds anything chosen in the delivery-options widget.
+     */
+    public function hasMyParcelDeliveryOptions(): bool
+    {
+        $order = $this->getOwner();
+        $fields = ['MyParcelDeliveryOptions', 'DeliveryType', 'DeliveryDate', 'PickupLocationCode', 'PickupNetworkId'];
+        foreach ($fields as $field) {
+            if ((string) $order->getField($field) !== '') {
+                return true;
+            }
+        }
+
+        return (int) $order->getField('PickupLocationID') > 0;
+    }
+
+    /**
+     * A cart that moves to a shipping method that is not a parcel service drops its delivery options, whichever way
+     * the method changed (the stepped checkout, the one-page form, a live update of the one-page checkout); so does a
+     * cart placed with such a method. A choice made for a parcel service never stays on a store pickup or own-delivery
+     * order. Orders that are already placed are left as they are.
+     *
+     * Only a change of method (or the placement) counts: on the one-page form the choice is saved before the method
+     * sent with it ({@see MyParcelDeliveryOptions::setData()} checks that method itself).
+     */
+    protected function onBeforeWrite(): void
+    {
+        $order = $this->getOwner();
+        $changed = $order->getChangedFields(['Status']);
+        $wasCart = (string) ($changed['Status']['before'] ?? $order->getField('Status')) === 'Cart';
+        if (!$wasCart || (!$order->isChanged('ShippingMethodID') && !isset($changed['Status']))) {
+            return;
+        }
+        if ($this->hasMyParcelDeliveryOptions() && !$this->myParcelOptionsAllowed()) {
+            $this->clearMyParcelDeliveryOptions();
+        }
     }
 
     /**
@@ -215,16 +346,20 @@ class MyParcelOrderExtension extends Extension
                 '<div class="field"><label class="left">'
                 . Convert::raw2xml(_t(self::class . '.PickupLocation', 'Pickup location'))
                 . '</label><div class="middleColumn"><p class="form__field-description">'
-                . $this->pickupLocationSummary()
+                . $this->MyParcelPickupSummary()
                 . '</p></div></div>'
             ));
         }
     }
 
     /**
-     * Safe HTML fragment summarising the chosen pickup point (name + address + canonical codes).
+     * Safe HTML fragment summarising the chosen carrier pickup point (name + address + canonical codes).
+     *
+     * Named after this module (was pickupLocationSummary() up to 1.3): PHP method names ignore case, so that name was
+     * the same method as silvershop-suite/click-and-collect's Order::PickupLocationSummary() (the shop's own store),
+     * and whichever extension came last answered for both.
      */
-    public function pickupLocationSummary(): string
+    public function MyParcelPickupSummary(): string
     {
         $order = $this->getOwner();
         $location = $order->PickupLocation();
@@ -328,7 +463,10 @@ class MyParcelOrderExtension extends Extension
         }
     }
 
-    protected function clearMyParcelDeliveryOptions(): void
+    /**
+     * Drop everything chosen in the widget (back to plain home delivery). Does not write the order.
+     */
+    public function clearMyParcelDeliveryOptions(): void
     {
         $order = $this->getOwner();
         $order->MyParcelDeliveryOptions = '';

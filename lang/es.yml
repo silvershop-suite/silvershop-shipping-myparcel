@@ -20,3 +20,6 @@ es:
     Widget_error3501: 'No hemos encontrado esta dirección. Revisa el código postal y el número.'
     Widget_error3505: 'Este código postal no es válido para el país seleccionado.'
     Widget_error3728: 'No hay opciones de entrega disponibles para esta dirección.'
+  SilverShop\ShippingMyParcel\Extension\ShippingMethodParcelServiceExtension:
+    IsParcelService: 'Es una empresa de mensajería'
+    DeliveryOptionsNote: 'El pago muestra las opciones de entrega de MyParcel (día, hora, punto de recogida) solo con una empresa de mensajería.'

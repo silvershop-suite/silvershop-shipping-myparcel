@@ -37,3 +37,18 @@ SilverStripe\Core\Injector\Injector:
   SilverShop\Checkout\SinglePageCheckoutComponentConfig:
     calls:
       - [ addComponent, [ '%$SilverShop\ShippingMyParcel\Checkout\MyParcelDeliveryOptions', 'SilverShop\Checkout\Component\Notes' ] ]
+
+---
+Name: shipping-myparcel-parcel-methods
+After:
+  - '#silvershop-shippability-shipping'
+Only:
+  classexists: 'SilverShop\Shipping\Model\ShippingMethod'
+---
+# With silvershop/shipping the delivery options go with the parcel-service methods only
+# (MyParcelOrderExtension.parcel_methods_only): "This is a parcel service" on the method. silvershop-suite/shippability
+# has the same tick box in the same column; this extension declares it too, so it is there without shippability, and
+# adds a line about the delivery options to it (after shippability, which builds its own tick box).
+SilverShop\Shipping\Model\ShippingMethod:
+  extensions:
+    - SilverShop\ShippingMyParcel\Extension\ShippingMethodParcelServiceExtension

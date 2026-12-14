@@ -65,7 +65,9 @@ address lookups (delivery options + nearby pickup points) are **keyless**; only 
 **How it works**
 
 1. When MyParcel is configured and the cart is not pickup-only, the widget mount + a hidden field are added to the
-   checkout form (via a `CheckoutComponent`), and the widget JS + a small glue script are injected.
+   checkout form (via a `CheckoutComponent`), and the widget JS + a small glue script are injected. With
+   `silvershop/shipping` this only happens when a shipping method is marked as a parcel service, and the widget only
+   shows while such a method is chosen (see [Parcel services only](#parcel-services-only)).
 2. The glue script builds the widget config from the live shipping-address fields and only activates it for an
    **NL/BE** address with a postcode + house number. (Install `silvershop-suite/address-formats` for a discrete house-number
    field; otherwise it is parsed from the street.)
@@ -113,8 +115,41 @@ SilverShop\ShippingMyParcel\Extension\MyParcelCheckoutExtension:
   step: 'shippingaddress'
 ```
 
-Without JavaScript the widget does not load and the order keeps plain home delivery. The options show for every shipping
-method on the delivery step; they are not tied to one method.
+Without JavaScript the widget does not load and the order keeps plain home delivery. The delivery step shows the options
+only when it offers a parcel service, and keeps a choice only with one (see below).
+
+### Parcel services only
+
+With `silvershop/shipping` the delivery options belong to the shipping methods that are a **parcel service**: tick
+**"This is a parcel service"** on the method in the CMS (Shop > Shipping methods). Store pickup
+(`silvershop-suite/click-and-collect`) and the shop's own delivery stay unticked, so the PostNL widget, its day and time
+and its pickup point never end up on such an order:
+
+- the widget only shows while a ticked method is chosen (one-page checkout: it follows the method choice on the same
+  form, also after the checkout redraws it; stepped checkout: only on a delivery step that offers a ticked method);
+- a choice sent with another method is not stored (checked on the server, so also without JavaScript), and a cart that
+  moves to another method, or is placed with one, drops a choice made before. Placed orders are left as they are;
+- without any ticked method, or when something in the cart can't go by parcel (shippability's "Not by parcel
+  service"), no widget is shown at all. A shop without enabled shipping methods has nothing to choose, so the widget
+  shows as before.
+
+The tick box is the one of `silvershop-suite/shippability` (which also leaves parcel services out for products that can't
+go by parcel). Without shippability this module adds the same tick box in the same column, so installing or removing
+either module keeps the ticks. Upgrading from 1.3: tick your PostNL methods, or keep the old behaviour (the widget with
+every method) with:
+
+```yaml
+SilverShop\Model\Order:
+  parcel_methods_only: false
+```
+
+Another module can decide what counts as a parcel service with the `updateIsMyParcelMethod(bool &$isParcelMethod)`
+extension hook on the shipping method. When `silvershop-suite/delivery-scheduling` is installed too, set its "Customer
+chooses" to "Nothing, e.g. for a parcel service" on the ticked methods: the carrier's widget then asks the day, not a
+second day picker.
+
+The chosen pickup point's summary is `$MyParcelPickupSummary` on the order (it was `pickupLocationSummary()` up to 1.3,
+which clashed with click-and-collect's `PickupLocationSummary()` for the shop's own store).
 
 ### Widget configuration
 
@@ -161,7 +196,7 @@ concept and produce the PDF only when printing) — a planned v2 change.
 
 Planned (later): per-option surcharges (pickup fee / signature / delivery windows) as a shipping modifier, carrier
 delivery dates/time windows on the consignment, multi-carrier (DPD/bpost/DHL), opt-in auto-create on payment, bulk label
-creation, concept-first create (API-cancellable labels), delivery options tied to particular shipping methods.
+creation, concept-first create (API-cancellable labels).
 
 ## Credits
 

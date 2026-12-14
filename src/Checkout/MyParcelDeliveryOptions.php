@@ -6,6 +6,9 @@ namespace SilverShop\ShippingMyParcel\Checkout;
 
 use SilverShop\Checkout\Component\CheckoutComponent;
 use SilverShop\Model\Order;
+use SilverShop\ShippingMyParcel\Extension\MyParcelOrderExtension;
+use SilverStripe\Control\Controller;
+use SilverStripe\Core\Convert;
 use SilverStripe\Forms\FieldList;
 use SilverStripe\Forms\HiddenField;
 use SilverStripe\Forms\LiteralField;
@@ -26,6 +29,11 @@ use SilverStripe\Forms\LiteralField;
  *
  * The selection is always optional: when nothing is chosen, or the destination is not NL/BE, the order simply falls
  * back to plain home delivery.
+ *
+ * With silvershop/shipping the options go with the parcel-service methods only: the mount lists their IDs
+ * (`data-myparcel-methods`) so the glue script shows it only while one of them is chosen, and a choice sent with
+ * another method (store pickup, the shop's own delivery) is not stored. That check is on the server, so it holds
+ * without script too.
  */
 class MyParcelDeliveryOptions extends CheckoutComponent
 {
@@ -45,6 +53,11 @@ class MyParcelDeliveryOptions extends CheckoutComponent
      */
     public const INPUT_CLASS = 'js-myparcel-delivery-options';
 
+    /**
+     * Class of the element around the mount; hidden while the chosen shipping method is not a parcel service.
+     */
+    public const HOLDER_CLASS = 'myparcel-delivery-options-field';
+
     public function getFormFields(Order $order): FieldList
     {
         $fields = FieldList::create();
@@ -57,7 +70,7 @@ class MyParcelDeliveryOptions extends CheckoutComponent
         $fields->push(
             LiteralField::create(
                 'MyParcelDeliveryOptionsMount',
-                '<div class="field myparcel-delivery-options-field">'
+                '<div class="field ' . self::HOLDER_CLASS . '"' . $this->holderAttributes($order) . '>'
                 . '<div id="' . self::MOUNT_ID . '" class="myparcel-delivery-options"></div>'
                 . '</div>'
             )
@@ -96,9 +109,52 @@ class MyParcelDeliveryOptions extends CheckoutComponent
             return $order;
         }
 
-        $order->applyMyParcelDeliveryOptions((string) $data[self::FIELD_NAME]);
+        // The shipping method may be chosen on the same form (the one-page checkout): go by the one that was sent.
+        // Not a parcel service: nothing is stored, and an earlier choice is dropped.
+        $allowed = !$order->hasMethod('myParcelOptionsAllowed')
+            || $order->myParcelOptionsAllowed($this->submittedMethodId($data));
+        $order->applyMyParcelDeliveryOptions($allowed ? (string) $data[self::FIELD_NAME] : '');
         $order->write();
 
         return $order;
+    }
+
+    /**
+     * The mount's attributes for the glue script: the parcel-service method IDs, and `hidden` while the order's
+     * method is not one of them. Nothing when the options don't depend on the shipping method.
+     */
+    protected function holderAttributes(Order $order): string
+    {
+        if (!MyParcelOrderExtension::parcelMethodsApply()) {
+            return '';
+        }
+
+        $attributes = ' data-myparcel-methods="'
+            . Convert::raw2att((string) json_encode(MyParcelOrderExtension::parcelMethodIds())) . '"';
+        if ($order->hasMethod('myParcelOptionsAllowed') && !$order->myParcelOptionsAllowed()) {
+            $attributes .= ' hidden';
+        }
+
+        return $attributes;
+    }
+
+    /**
+     * The shipping method sent with the choice: a field named "ShippingMethodID" (namespaced or not) in the data or in
+     * the request, as silvershop/shipping and the one-page checkout send it. Null when none was sent.
+     *
+     * @param array<string, mixed> $data
+     */
+    protected function submittedMethodId(array $data): ?int
+    {
+        $controller = Controller::curr();
+        $sent = $data + ($controller ? (array) $controller->getRequest()->postVars() : []);
+        foreach ($sent as $name => $value) {
+            $isMethod = is_string($name) && str_ends_with($name, 'ShippingMethodID');
+            if ($isMethod && is_numeric($value) && (int) $value > 0) {
+                return (int) $value;
+            }
+        }
+
+        return null;
     }
 }

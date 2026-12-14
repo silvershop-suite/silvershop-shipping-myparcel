@@ -12,6 +12,7 @@ use SilverShop\ShippingMyParcel\Checkout\MyParcelDeliveryOptions;
 use SilverStripe\Core\Config\Configurable;
 use SilverStripe\Core\Extension;
 use SilverStripe\Forms\Form;
+use SilverStripe\Forms\OptionsetField;
 use SilverStripe\i18n\i18n;
 use SilverStripe\View\Requirements;
 
@@ -33,7 +34,8 @@ use SilverStripe\View\Requirements;
  *   the step form's config, so core validates and saves it with the address (core 6.4+), as on one page.
  *
  * Everything is gated on the order's canOfferMyParcelDeliveryOptions() check ({@see MyParcelOrderExtension}) and
- * guarded so a failure never breaks checkout.
+ * guarded so a failure never breaks checkout. With silvershop/shipping the options go with the parcel-service methods
+ * only: the glue script shows them while such a method is chosen, and the server keeps them only for one.
  *
  * @extends Extension<\SilverShop\Page\CheckoutPageController>
  */
@@ -154,7 +156,8 @@ class MyParcelCheckoutExtension extends Extension
 
     /**
      * Stepped checkout, delivery step of silvershop/shipping (a plain form): add the widget mount + hidden field. The
-     * delivery address is known by now, so nothing is shown for an address outside NL/BE.
+     * delivery address is known by now, so nothing is shown for an address outside NL/BE, nor when none of the methods
+     * on the step is a parcel service.
      *
      * Only appends fields: it does not replace the form's validator, so it composes with other modules on this form.
      */
@@ -172,6 +175,9 @@ class MyParcelCheckoutExtension extends Extension
             if ($form->Fields()->dataFieldByName(MyParcelDeliveryOptions::FIELD_NAME) !== null) {
                 return;
             }
+            if (!$this->offersParcelMethod($form)) {
+                return;
+            }
 
             foreach (MyParcelDeliveryOptions::create()->getFormFields($order) as $field) {
                 $form->Fields()->push($field);
@@ -187,8 +193,8 @@ class MyParcelCheckoutExtension extends Extension
      * Save the choice with the shipping method, through the same component the single-page checkout saves it with.
      * A refused value stops the step: the form shows the error. Without a choice posted nothing changes.
      *
-     * When the delivery address is outside NL/BE the step shows no options, so a choice made for an earlier address
-     * is cleared. The step writes the order after this hook.
+     * When the delivery address is outside NL/BE, or the chosen method is not a parcel service, the step keeps no
+     * options, so a choice made before is cleared. The step writes the order after this hook.
      *
      * @param mixed $data form data (array)
      * @param mixed $form the submitting form
@@ -199,9 +205,10 @@ class MyParcelCheckoutExtension extends Extension
             return;
         }
 
-        if (!$order->shipsToMyParcelCountry()) {
-            if ((string) $order->MyParcelDeliveryOptions !== '') {
-                $order->applyMyParcelDeliveryOptions('');
+        // The step has set the chosen method on the order by now.
+        if (!$order->shipsToMyParcelCountry() || !$order->myParcelOptionsAllowed()) {
+            if ($order->hasMyParcelDeliveryOptions()) {
+                $order->clearMyParcelDeliveryOptions();
             }
             return;
         }
@@ -226,6 +233,24 @@ class MyParcelCheckoutExtension extends Extension
     }
 
     /**
+     * Whether a parcel-service method is among the shipping methods the form offers (its ShippingMethodID options).
+     * Always true when the options don't depend on the method, or the form has no method choice.
+     */
+    protected function offersParcelMethod(Form $form): bool
+    {
+        if (!MyParcelOrderExtension::parcelMethodsApply()) {
+            return true;
+        }
+        $field = $form->Fields()->dataFieldByName('ShippingMethodID');
+        if (!$field instanceof OptionsetField) {
+            return true;
+        }
+        $offered = array_map('intval', array_keys((array) $field->getSource()));
+
+        return array_intersect($offered, MyParcelOrderExtension::parcelMethodIds()) !== [];
+    }
+
+    /**
      * Require the widget assets + the glue script for an order, when MyParcel can be offered for it.
      */
     protected function includeWidget(?Order $order): void
@@ -244,6 +269,11 @@ class MyParcelCheckoutExtension extends Extension
                 Requirements::javascript($jsUrl);
             }
 
+            // The holder is hidden while the chosen method is not a parcel service, also when a theme styles `.field`.
+            Requirements::customCSS(
+                '.' . MyParcelDeliveryOptions::HOLDER_CLASS . '[hidden]{display:none !important}',
+                'myparcel-delivery-options'
+            );
             Requirements::customScript($this->glueScript($order), 'myparcel-delivery-options');
         } catch (\Throwable $e) {
             // A checkout nicety must never fatal the checkout form.
@@ -413,6 +443,7 @@ class MyParcelCheckoutExtension extends Extension
         $allowed = json_encode($this->allowedCountries($order));
         $inputClass = MyParcelDeliveryOptions::INPUT_CLASS;
         $mountId = MyParcelDeliveryOptions::MOUNT_ID;
+        $holderClass = MyParcelDeliveryOptions::HOLDER_CLASS;
 
         return <<<JS
 (function () {
@@ -420,6 +451,7 @@ class MyParcelCheckoutExtension extends Extension
     var ALLOWED = {$allowed};
     var INPUT = '.{$inputClass}';
     var MOUNT = '{$mountId}';
+    var HOLDER = '.{$holderClass}';
 
     function field(suffix) {
         var els = document.querySelectorAll('[name\$="_' + suffix + '"]');
@@ -457,7 +489,48 @@ class MyParcelCheckoutExtension extends Extension
         };
     }
 
+    // --- Parcel-service methods only ----------------------------------------------------------------
+    // The holder lists the shipping methods that are a parcel service (data-myparcel-methods). While the form's
+    // chosen method is another one (store pickup, the shop's own delivery) the options are hidden; the server
+    // keeps no choice for such a method either. A form without a method choice keeps what the server rendered.
+    function holder() {
+        var mount = document.getElementById(MOUNT);
+        return mount ? mount.closest(HOLDER) : null;
+    }
+
+    function parcelMethodChosen(box) {
+        var ids;
+        try { ids = JSON.parse(box.getAttribute('data-myparcel-methods')); } catch (err) { return null; }
+        if (!Array.isArray(ids)) { return null; }
+        var form = box.closest('form') || document;
+        var radios = form.querySelectorAll('input[type="radio"][name\$="ShippingMethodID"]');
+        var select = form.querySelector('select[name\$="ShippingMethodID"]');
+        if (!radios.length && !select) { return null; }
+        var value = '';
+        for (var i = 0; i < radios.length; i++) {
+            if (radios[i].checked) { value = radios[i].value; }
+        }
+        if (select) { value = select.value; }
+        return value !== '' && ids.indexOf(parseInt(value, 10)) !== -1;
+    }
+
+    function syncMethod() {
+        var box = holder();
+        if (!box || !box.hasAttribute('data-myparcel-methods')) { return; }
+        var chosen = parcelMethodChosen(box);
+        if (chosen === null) { return; }
+        var wasHidden = box.hidden;
+        box.hidden = !chosen;
+        if (chosen && wasHidden) { configure(); }
+    }
+
+    function isShown() {
+        var box = holder();
+        return !box || !box.hidden;
+    }
+
     function configure() {
+        if (!isShown()) { return; }
         var addr = address();
         if (ALLOWED.indexOf(addr.cc) === -1 || !addr.postalCode || !addr.number) { return; }
         var detail = { address: addr, config: BASE.config };
@@ -548,7 +621,32 @@ class MyParcelCheckoutExtension extends Extension
         }, true);
     });
 
-    function boot() { configure(); setTimeout(configure, 800); startCityObserver(); }
+    document.addEventListener('change', function (e) {
+        var n = (e.target && e.target.name) || '';
+        if (n.slice(-16) === 'ShippingMethodID') { syncMethod(); }
+    }, true);
+
+    // A checkout that redraws its method choice (a live update of the one-page checkout) fires no change event.
+    var methodObserver = null;
+    function startMethodObserver() {
+        var box = holder();
+        var form = box && box.closest('form');
+        if (methodObserver || !form || !box.hasAttribute('data-myparcel-methods')) { return; }
+        var t = null;
+        methodObserver = new MutationObserver(function () {
+            if (t) { return; }
+            t = setTimeout(function () { t = null; syncMethod(); }, 60);
+        });
+        methodObserver.observe(form, { childList: true, subtree: true });
+    }
+
+    function boot() {
+        syncMethod();
+        configure();
+        setTimeout(configure, 800);
+        startCityObserver();
+        startMethodObserver();
+    }
     if (document.readyState !== 'loading') { boot(); } else { document.addEventListener('DOMContentLoaded', boot); }
 })();
 JS;

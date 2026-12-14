@@ -20,3 +20,6 @@ de:
     Widget_error3501: 'Diese Adresse wurde nicht gefunden. Bitte prüfen Sie Postleitzahl und Hausnummer.'
     Widget_error3505: 'Diese Postleitzahl ist für das gewählte Land nicht gültig.'
     Widget_error3728: 'Für diese Adresse sind keine Lieferoptionen verfügbar.'
+  SilverShop\ShippingMyParcel\Extension\ShippingMethodParcelServiceExtension:
+    IsParcelService: 'Das ist ein Paketdienst'
+    DeliveryOptionsNote: 'Der Checkout zeigt die Lieferoptionen von MyParcel (Tag, Uhrzeit, Abholpunkt) nur bei einem Paketdienst.'

@@ -32,10 +32,14 @@
         "phpunit/phpunit": "^11.0",
         "squizlabs/php_codesniffer": "^3.7",
         "cambis/silverstan": "^2.1",
-        "silverstripe/sqlite3": "^4"
+        "silverstripe/sqlite3": "^4",
+        "silvershop/shipping": "^3.3",
+        "silvershop-suite/shippability": "^1.1",
+        "silvershop-suite/click-and-collect": "^1.1"
     },
     "suggest": {
-        "silvershop/shipping": "Derives the parcel weight automatically from the order's products (createShippingPackage); otherwise a configurable fallback weight is used. In the stepped checkout the delivery options sit on its delivery step.",
+        "silvershop/shipping": "Derives the parcel weight automatically from the order's products (createShippingPackage); otherwise a configurable fallback weight is used. In the stepped checkout the delivery options sit on its delivery step. The delivery options then go with the shipping methods marked \"This is a parcel service\" only.",
+        "silvershop-suite/shippability": "Shares the \"This is a parcel service\" tick box on shipping methods, and leaves parcel services (and so the delivery options) out for products that can't go by parcel.",
         "silvershop-suite/address-formats": "Supplies the discrete house number the delivery-options widget's pickup lookup needs (NL/BE); without it the number is parsed from the street.",
         "silvershop-suite/store-profile": "Central shop identity + sender address, shared with the shipping-labels packing slip."
     },

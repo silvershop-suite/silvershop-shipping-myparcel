@@ -280,10 +280,9 @@ class MyParcelProvider implements ShippingLabelProvider
     {
         $grams = 0;
         if ($order->hasMethod('createShippingPackage')) {
-            $package = $order->createShippingPackage();
-            if ($package) {
-                $grams = (int) round(((float) $package->weight()) * (float) self::config()->get('weight_to_grams'));
-            }
+            // silvershop/shipping always returns a package (typed since its SilverStripe 6 versions).
+            $weight = (float) $order->createShippingPackage()->weight();
+            $grams = (int) round($weight * (float) self::config()->get('weight_to_grams'));
         }
 
         return $grams > 0 ? $grams : (int) self::config()->get('default_weight_grams');

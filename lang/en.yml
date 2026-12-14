@@ -20,3 +20,6 @@ en:
     Widget_error3501: 'We could not find this address. Please check your postcode and house number.'
     Widget_error3505: 'This postcode is not valid for the selected country.'
     Widget_error3728: 'Delivery options are not available for this address.'
+  SilverShop\ShippingMyParcel\Extension\ShippingMethodParcelServiceExtension:
+    IsParcelService: 'This is a parcel service'
+    DeliveryOptionsNote: 'The checkout shows the MyParcel delivery options (day, time, pickup point) only with a parcel service.'
